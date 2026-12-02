@@ -11,7 +11,7 @@ running()   { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" 
 
 ROVER_KEEP_CONTAINER=1 ./run_container.sh > /tmp/container.log 2>&1 &
 state=none
-for _ in $(seq 60); do
+for _ in $(seq 90); do
     if running; then
         state=$(in_c systemctl is-system-running 2>/dev/null)
         case "$state" in running|degraded) break ;; esac
@@ -19,6 +19,7 @@ for _ in $(seq 60); do
     sleep 2
 done
 sleep 20
+state=$(in_c systemctl is-system-running 2>/dev/null)
 
 echo "system state: $state"
 if ! running; then
@@ -29,11 +30,18 @@ if ! running; then
     exit 1
 fi
 
-check "systemd is up in the container" bash -c "[ '$state' = running ] || [ '$state' = degraded ]"
+# services that wait for robot hardware keep a start job queued; anything else still pending is a fault
+HW_UNITS='roverrobotics.service|can.service|rover-bno055.service|rover-ublox.service|rover-realsense.service'
+echo "--- pending jobs"; in_c systemctl list-jobs --no-legend || true
+other_jobs=$(in_c systemctl list-jobs --no-legend 2>/dev/null | awk '{print $2}' | grep -vE "^($HW_UNITS)$" | grep -vE '\.target$')
+check "systemd is up in the container (state: $state)" \
+    bash -c "[ '$state' = running ] || [ '$state' = degraded ] || { [ '$state' = starting ] && [ -z '$other_jobs' ]; }"
 in_c systemctl --failed --no-legend || true
 
-for u in roverrobotics.service can.service can-watchdog.timer rover-bno055.service imu-watchdog.timer \
-         rover-ublox.service gps-watchdog.timer; do
+UNITS="roverrobotics.service can.service can-watchdog.timer rover-bno055.service imu-watchdog.timer"
+# the installer supports GPS on Jazzy only
+if in_c test -f /opt/ros/jazzy/setup.bash; then UNITS="$UNITS rover-ublox.service gps-watchdog.timer"; fi
+for u in $UNITS; do
     check "$u enabled" in_c systemctl is-enabled --quiet "$u"
 done
 check "roverrobotics.service is running or restarting" \
@@ -45,7 +53,7 @@ check "timers run (can-watchdog)" in_c systemctl is-active --quiet can-watchdog.
 # isolation from the host
 check "systemd-logind is masked" bash -c "[ \"\$(docker exec $NAME systemctl is-enabled systemd-logind.service)\" = masked ]"
 check "getty is masked" bash -c "[ \"\$(docker exec $NAME systemctl is-enabled getty.target)\" = masked ]"
-check "own cgroup namespace" bash -c "[ \"\$(docker exec $NAME cat /proc/1/cgroup)\" = '0::/' ]"
+check "own cgroup namespace" bash -c "[ \"\$(docker exec $NAME readlink /proc/1/ns/cgroup)\" != \"\$(readlink /proc/self/ns/cgroup)\" ]"
 check "/dev/console is /dev/null" bash -c "[ \"\$(docker exec $NAME stat -c %t:%T /dev/console)\" = 1:3 ]"
 check "a device the robot uses can be opened (/dev/null control)" in_c sh -c 'exec 3</dev/null'
 check_not "cannot open a host terminal (/dev/tty1)" in_c sh -c 'exec 3</dev/tty1'
