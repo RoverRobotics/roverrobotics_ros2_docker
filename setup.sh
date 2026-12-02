@@ -156,6 +156,11 @@ DOMAIN=${DOMAIN:-42}
 AUTOSTART=${AUTOSTART:-true}
 INSTALLER_REF=${INSTALLER_REF:-$DEFAULT_INSTALLER_REF}
 
+if [ "$GPS" = true ] && [ "$DISTRO" != jazzy ]; then
+    yellow "GPS is supported on ROS 2 Jazzy only; skipping it on $DISTRO."
+    GPS=false
+fi
+
 IS_CAN_ROBOT=false
 case "$ROBOT" in mini|miti|miti_65|max|mega) IS_CAN_ROBOT=true ;; esac
 [ "$IS_CAN_ROBOT" = true ] || CAN=false
