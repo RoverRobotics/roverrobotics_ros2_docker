@@ -9,11 +9,12 @@ set -eo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS_DIR="$HOME/.config/roverrobotics"
 SETTINGS="$SETTINGS_DIR/docker.env"
-INSTALLER_REPO=https://github.com/RoverRobotics/rover_install_scripts_ros2.git
+INSTALLER_REPO=${INSTALLER_REPO:-https://github.com/RoverRobotics/rover_install_scripts_ros2.git}
 DEFAULT_INSTALLER_REF=v1.0.0
 INSTALLER_DIR="$SCRIPT_DIR/.installer"
 SERVICE=rover-docker.service
 OLD_SERVICE=rover_jazzy_docker.service
+IMAGE_ACCESSORIES=/home/rover/rover_workspace/install/roverrobotics_driver/share/roverrobotics_driver/config/accessories.yaml
 
 red()    { echo -e "\e[31m$*\e[0m"; }
 green()  { echo -e "\e[32m$*\e[0m"; }
@@ -216,9 +217,13 @@ if [ "$UDEV" = true ]; then
     for rule in 55-roverrobotics.rules 70-rover-gamepad.rules 99-can-usb.rules; do
         sudo cp "$INSTALLER_DIR/udev/$rule" "/etc/udev/rules.d/$rule"
     done
+    # the SDK's own rule lives in the image, but device permissions come from the host
+    if [ "$REALSENSE" = true ]; then
+        sudo cp "$SCRIPT_DIR/udev/99-rover-realsense.rules" /etc/udev/rules.d/99-rover-realsense.rules
+    fi
     sudo udevadm control --reload-rules
     sudo udevadm trigger
-    green "udev rules installed (serial ports, controller, CAN adapter as 'rovercan')"
+    green "udev rules installed (serial ports, controller, CAN adapter as 'rovercan'$([ "$REALSENSE" = true ] && echo ", RealSense"))"
     REBOOT_FOR+=("udev rules")
     for g in dialout plugdev; do
         if ! id -nG "$USER" | grep -qw "$g"; then
@@ -254,6 +259,15 @@ fi
 
 # ---- image ---------------------------------------------------------------------------------------
 "$SCRIPT_DIR/build_image.sh"
+
+# ---- sensor settings, kept on the host so switching a sensor needs no rebuild -------------------
+ACCESSORIES="$SETTINGS_DIR/accessories.$DISTRO.yaml"
+if [ ! -f "$ACCESSORIES" ]; then
+    docker run --rm --entrypoint cat "roverrobotics:$DISTRO" "$IMAGE_ACCESSORIES" > "$ACCESSORIES"
+    green "Sensor settings in $ACCESSORIES"
+else
+    green "Keeping your sensor settings in $ACCESSORIES"
+fi
 
 # ---- service -------------------------------------------------------------------------------------
 if [ -f "/etc/systemd/system/$OLD_SERVICE" ]; then
@@ -297,6 +311,8 @@ echo
 bold "Done."
 echo "  Driver logs:        docker exec rover-ros2 journalctl -u roverrobotics -f"
 echo "  Shell in the robot: docker exec -it -u rover rover-ros2 bash"
+echo "  Sensors on or off:  set 'active' in $ACCESSORIES,"
+echo "                      then: sudo systemctl restart $SERVICE (or rerun ./run_container.sh)"
 echo "  Update later:       ./setup.sh --update"
 [ "$AUTOSTART" = true ] || echo "  Start by hand:      ./run_container.sh"
 if [ ${#REBOOT_FOR[@]} -gt 0 ]; then

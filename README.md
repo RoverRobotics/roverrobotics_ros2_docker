@@ -48,12 +48,14 @@ The same setup without questions:
 - Installs the udev rules from the installer: stable names for the serial ports
   (`/dev/rover-pro`, `/dev/rover-control`, `/dev/bno055`, `/dev/rplidar`, `/dev/ublox-gps`),
   controller access for the light bar and rumble, and the name `rovercan` for the USB-CAN adapter.
+  With a RealSense camera, also `udev/99-rover-realsense.rules`, so the container can open it.
 - Adds your user to `dialout` and `plugdev`.
 - On a Jetson, offers to build the kernel modules the stock kernel lacks: `gs_usb` for the
   USB-CAN adapter and the PlayStation controller driver.
 - Builds the image `roverrobotics:<distro>` and installs `rover-docker.service`, which starts
   the container at boot.
-- Saves your choices in `~/.config/roverrobotics/docker.env`.
+- Saves your choices in `~/.config/roverrobotics/docker.env`, and the sensor switches in
+  `~/.config/roverrobotics/accessories.<distro>.yaml` (see [Sensors](#sensors)).
 
 **In the image,** `setup_rover.sh` installs and configures, as on a native install:
 - the driver workspace, built from the `humble` or `jazzy` branch of roverrobotics_ros2;
@@ -78,6 +80,22 @@ The same setup without questions:
 
 GUI programs such as RViz open on the host display when the container is started from a
 desktop session, or over `ssh -X`.
+
+## Sensors
+
+Each sensor installed in the image starts only when it is switched on with `active: true` under
+its name in `~/.config/roverrobotics/accessories.<distro>.yaml` on the host (`bno055`,
+`ublox_gps_node`, `realsense`, `rplidar`). As on a native install, they start switched off.
+The container reads this file at start, so no rebuild is needed:
+
+```bash
+nano ~/.config/roverrobotics/accessories.jazzy.yaml   # set active: true under the sensor
+sudo systemctl restart rover-docker
+```
+`./setup.sh --update` keeps your file. Delete it before an update to get the new defaults.
+
+On a Jetson with a RealSense camera, the SDK is built from source during the image build,
+which takes about 30 minutes more.
 
 ## Updating
 
@@ -141,6 +159,7 @@ https://github.com/RoverRobotics/rover_install_scripts_ros2/tree/main/docs
 | `build_image.sh` | Builds the image from the saved settings |
 | `run_container.sh` | Starts the container (used by `rover-docker.service`) |
 | `Dockerfile` | Runs `setup_rover.sh` at the pinned installer release |
+| `udev/99-rover-realsense.rules` | Host rule giving the container access to a RealSense camera |
 | `tests/boot_test.sh` | CI: boots the image and checks the services and isolation |
 
 ## License

@@ -21,6 +21,7 @@ docker build -t "$IMAGE" \
     --build-arg USER_UID="$(id -u)" \
     --build-arg USER_GID="$(id -g "$(id -un)")" \
     --build-arg INSTALLER_REF="$INSTALLER_REF" \
+    ${INSTALLER_REPO:+--build-arg INSTALLER_REPO="$INSTALLER_REPO"} \
     --build-arg ROVER_OPTIONS="$ROVER_OPTIONS" \
     --build-arg DRIVER_COMMIT="${DRIVER_COMMIT:-unknown}" \
     "$SCRIPT_DIR"

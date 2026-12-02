@@ -19,6 +19,9 @@ The image is now built by rover_install_scripts_ros2 `v1.0.0`, so it matches a n
 - PS5 controller (default) and the JetPack 6 controller map on Jetson hosts.
 - Options for every robot, sensor, middleware and domain; settings saved for `./setup.sh --update`.
 - CI: ShellCheck, and a build and boot test for Humble and Jazzy.
+- Sensor switches in `~/.config/roverrobotics/accessories.<distro>.yaml` on the host, read by the
+  container at start: turning a sensor on or off no longer needs a rebuild.
+- `INSTALLER_REPO` environment variable, to build from another copy of the installer.
 
 ### Fixed
 - Files in `~/rover_share` took the `docker` group when the image was built from a shell started
@@ -29,6 +32,9 @@ The image is now built by rover_install_scripts_ros2 `v1.0.0`, so it matches a n
 - `setup.sh` warns when the host also has a native `roverrobotics.service`, which would drive the
   robot alongside the container.
 
+- The container could not open a RealSense camera: Intel's udev rule was only in the image, and
+  device permissions come from the host. `setup.sh` now installs a host rule (`plugdev`, 0660).
+
 ### Removed
-- `rover_jazzy_image.sh`, `run_rover_rover_jazzy_con.sh` and `udev/` (replaced by
+- `rover_jazzy_image.sh`, `run_rover_rover_jazzy_con.sh` and the old `udev/` rules (replaced by
   `build_image.sh`, `run_container.sh` and the installer's rules).

@@ -28,6 +28,12 @@ if [ -n "$DISPLAY" ] && [ -d /tmp/.X11-unix ]; then
     if [ -f "$HOME/.Xauthority" ]; then ARGS+=(-v "$HOME/.Xauthority:/home/rover/.Xauthority:ro"); fi
 fi
 
+# sensor on/off switches ('active' under each sensor), kept on the host by setup.sh
+ACCESSORIES="$HOME/.config/roverrobotics/accessories.$DISTRO.yaml"
+if [ -f "$ACCESSORIES" ]; then
+    ARGS+=(-v "$ACCESSORIES:/home/rover/rover_workspace/install/roverrobotics_driver/share/roverrobotics_driver/config/accessories.yaml:ro")
+fi
+
 RM=(--rm)
 if [ "${ROVER_KEEP_CONTAINER:-}" = 1 ]; then RM=(); fi
 

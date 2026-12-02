@@ -1,0 +1,3 @@
+# Intel RealSense cameras, opened over libusb by the SDK in the container: the plugdev
+# group (the container's rover user is in it) instead of Intel's world-writable 0666.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{product}=="*RealSense*", MODE="0660", GROUP="plugdev"
