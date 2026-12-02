@@ -30,8 +30,11 @@ if ! running; then
     exit 1
 fi
 
-# services that wait for robot hardware keep a start job queued; anything else still pending is a fault
+# services that wait for or poll robot hardware keep jobs queued in CI (no robot attached), and
+# the boot bookkeeping waits behind them; anything else still pending is a fault
 HW_UNITS='roverrobotics.service|can.service|rover-bno055.service|rover-ublox.service|rover-realsense.service'
+HW_UNITS+='|can-watchdog.service|imu-watchdog.service|gps-watchdog.service|realsense-watchdog.service'
+HW_UNITS+='|systemd-update-utmp-runlevel.service'
 echo "--- pending jobs"; in_c systemctl list-jobs --no-legend || true
 other_jobs=$(in_c systemctl list-jobs --no-legend 2>/dev/null | awk '{print $2}' | grep -vE "^($HW_UNITS)$" | grep -vE '\.target$')
 check "systemd is up in the container (state: $state)" \
