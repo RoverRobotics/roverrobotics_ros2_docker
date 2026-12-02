@@ -1,0 +1,3 @@
+.installer/
+host/*
+!host/.gitkeep
