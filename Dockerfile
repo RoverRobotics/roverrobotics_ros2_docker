@@ -43,7 +43,7 @@ RUN git clone --depth 1 -b "${INSTALLER_REF}" "${INSTALLER_REPO}" rover_install_
  && echo "driver ${DRIVER_COMMIT}" > /home/${USERNAME}/.rover_driver_commit \
  && cd rover_install_scripts_ros2 \
  && sudo apt-get update \
- && ./setup_rover.sh -y --distro "${ROS_DISTRO}" --no-udev --no-jetpack ${ROVER_OPTIONS} \
+ && ROVER_IN_CONTAINER=1 ./setup_rover.sh -y --distro "${ROS_DISTRO}" --no-udev --no-jetpack ${ROVER_OPTIONS} \
  && sudo rm -rf /var/lib/apt/lists/*
 
 USER root

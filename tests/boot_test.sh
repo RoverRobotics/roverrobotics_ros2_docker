@@ -4,6 +4,8 @@
 set -u
 NAME=rover-ros2
 FAILED=0
+# shellcheck source=/dev/null
+source "$HOME/.config/roverrobotics/docker.env"
 check()     { local what="$1"; shift; if "$@" >/dev/null 2>&1; then echo "PASS: $what"; else echo "FAIL: $what"; FAILED=1; fi; }
 check_not() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then echo "FAIL: $what"; FAILED=1; else echo "PASS: $what"; fi; }
 in_c()      { docker exec "$NAME" "$@"; }
@@ -41,9 +43,12 @@ check "systemd is up in the container (state: $state)" \
     bash -c "[ '$state' = running ] || [ '$state' = degraded ] || { [ '$state' = starting ] && [ -z '$other_jobs' ]; }"
 in_c systemctl --failed --no-legend || true
 
-UNITS="roverrobotics.service can.service can-watchdog.timer rover-bno055.service imu-watchdog.timer"
-# the installer supports GPS on Jazzy only
-if in_c test -f /opt/ros/jazzy/setup.bash; then UNITS="$UNITS rover-ublox.service gps-watchdog.timer"; fi
+# the units for the options the image was built with (setup.sh drops GPS on Humble)
+UNITS="roverrobotics.service"
+[ "${CAN:-}" = true ] && UNITS="$UNITS can.service can-watchdog.timer"
+[ "${IMU:-}" = true ] && UNITS="$UNITS rover-bno055.service imu-watchdog.timer"
+[ "${GPS:-}" = true ] && UNITS="$UNITS rover-ublox.service gps-watchdog.timer"
+[ "${RS_SERVICE:-}" = true ] && UNITS="$UNITS rover-realsense.service"
 for u in $UNITS; do
     check "$u enabled" in_c systemctl is-enabled --quiet "$u"
 done
@@ -51,7 +56,7 @@ check "roverrobotics.service is running or restarting" \
     bash -c "docker exec $NAME systemctl is-active roverrobotics.service | grep -qE 'active|activating'"
 check "the driver launch started" \
     bash -c "docker exec $NAME journalctl -u roverrobotics.service --no-pager | grep -q roverrobotics_driver"
-check "timers run (can-watchdog)" in_c systemctl is-active --quiet can-watchdog.timer
+[ "${CAN:-}" = true ] && check "timers run (can-watchdog)" in_c systemctl is-active --quiet can-watchdog.timer
 
 # isolation from the host
 check "systemd-logind is masked" bash -c "[ \"\$(docker exec $NAME systemctl is-enabled systemd-logind.service)\" = masked ]"
@@ -60,6 +65,9 @@ check "own cgroup namespace" bash -c "[ \"\$(docker exec $NAME readlink /proc/1/
 check "time zone follows the host" bash -c "[ \"\$(docker exec $NAME md5sum /etc/localtime | cut -d\" \" -f1)\" = \"\$(md5sum /etc/localtime | cut -d\" \" -f1)\" ]"
 check "/dev/console is /dev/null" bash -c "[ \"\$(docker exec $NAME stat -c %t:%T /dev/console)\" = 1:3 ]"
 check "a device the robot uses can be opened (/dev/null control)" in_c sh -c 'exec 3</dev/null'
+ACC=/home/rover/rover_workspace/install/roverrobotics_driver/share/roverrobotics_driver/config/accessories.yaml
+check "sensor switches come from the host file" bash -c "[ \"\$(docker exec $NAME md5sum $ACC | cut -d\" \" -f1)\" = \"\$(md5sum \$HOME/.config/roverrobotics/accessories.$DISTRO.yaml | cut -d\" \" -f1)\" ]"
+check "sensor switches are read-only in the container" bash -c "! docker exec $NAME sh -c 'echo >> $ACC'"
 check_not "cannot open a host terminal (/dev/tty1)" in_c sh -c 'exec 3</dev/tty1'
 check_not "cannot open a host serial console (/dev/ttyS0)" in_c sh -c 'exec 3</dev/ttyS0'
 check_not "cannot change a host kernel setting" in_c sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
