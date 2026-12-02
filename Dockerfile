@@ -60,6 +60,12 @@ RUN for u in systemd-logind.service getty.target getty@.service serial-getty@.se
     done \
  && systemctl set-default multi-user.target
 
+# Docker mounts the cgroup tree read-only; systemd needs its own (namespaced) subtree writable
+RUN printf '%s\n' '#!/bin/sh' \
+      'mount -o remount,rw /sys/fs/cgroup 2>/dev/null || echo "rover-init: cgroup stays read-only" >&2' \
+      'exec /lib/systemd/systemd "$@"' > /usr/local/sbin/rover-init \
+ && chmod +x /usr/local/sbin/rover-init
+
 ENV container=docker
 STOPSIGNAL SIGRTMIN+3
-CMD ["/lib/systemd/systemd"]
+CMD ["/usr/local/sbin/rover-init"]

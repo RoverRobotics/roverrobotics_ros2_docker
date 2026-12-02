@@ -7,16 +7,28 @@ FAILED=0
 check()     { local what="$1"; shift; if "$@" >/dev/null 2>&1; then echo "PASS: $what"; else echo "FAIL: $what"; FAILED=1; fi; }
 check_not() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then echo "FAIL: $what"; FAILED=1; else echo "PASS: $what"; fi; }
 in_c()      { docker exec "$NAME" "$@"; }
+running()   { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
 
-./run_container.sh > /tmp/container.log 2>&1 &
+ROVER_KEEP_CONTAINER=1 ./run_container.sh > /tmp/container.log 2>&1 &
+state=none
 for _ in $(seq 60); do
-    state=$(in_c systemctl is-system-running 2>/dev/null)
-    case "$state" in running|degraded) break ;; esac
+    if running; then
+        state=$(in_c systemctl is-system-running 2>/dev/null)
+        case "$state" in running|degraded) break ;; esac
+    fi
     sleep 2
 done
 sleep 20
 
-echo "system state: ${state:-none}"
+echo "system state: $state"
+if ! running; then
+    echo "FAIL: the container is not running"
+    echo "--- docker ps -a"; docker ps -a
+    echo "--- container output"; docker logs "$NAME" 2>&1 | tail -40
+    echo "--- run_container.sh output"; tail -20 /tmp/container.log
+    exit 1
+fi
+
 check "systemd is up in the container" bash -c "[ '$state' = running ] || [ '$state' = degraded ]"
 in_c systemctl --failed --no-legend || true
 
@@ -30,16 +42,19 @@ check "the driver launch started" \
     bash -c "docker exec $NAME journalctl -u roverrobotics.service --no-pager | grep -q roverrobotics_driver"
 check "timers run (can-watchdog)" in_c systemctl is-active --quiet can-watchdog.timer
 
-# the container must not reach the host's sessions or kernel settings
+# isolation from the host
 check "systemd-logind is masked" bash -c "[ \"\$(docker exec $NAME systemctl is-enabled systemd-logind.service)\" = masked ]"
 check "getty is masked" bash -c "[ \"\$(docker exec $NAME systemctl is-enabled getty.target)\" = masked ]"
-check_not "cannot write to a host terminal (/dev/tty1)" in_c sh -c 'echo x > /dev/tty1'
-check_not "cannot write to the host console (/dev/console)" in_c sh -c 'echo x > /dev/console'
+check "own cgroup namespace" bash -c "[ \"\$(docker exec $NAME cat /proc/1/cgroup)\" = '0::/' ]"
+check "/dev/console is /dev/null" bash -c "[ \"\$(docker exec $NAME stat -c %t:%T /dev/console)\" = 1:3 ]"
+check "a device the robot uses can be opened (/dev/null control)" in_c sh -c 'exec 3</dev/null'
+check_not "cannot open a host terminal (/dev/tty1)" in_c sh -c 'exec 3</dev/tty1'
+check_not "cannot open a host serial console (/dev/ttyS0)" in_c sh -c 'exec 3</dev/ttyS0'
 check_not "cannot change a host kernel setting" in_c sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
 
 echo "--- driver log (last 15 lines)"
 in_c journalctl -u roverrobotics.service --no-pager -n 15 || true
-docker stop "$NAME" >/dev/null 2>&1
+docker rm -f "$NAME" >/dev/null 2>&1
 echo
-if [ "$FAILED" -eq 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; tail -30 /tmp/container.log; fi
+if [ "$FAILED" -eq 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit $FAILED
