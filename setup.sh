@@ -211,6 +211,7 @@ git clone -q --depth 1 -b "$INSTALLER_REF" "$INSTALLER_REPO" "$INSTALLER_DIR"
 green "rover_install_scripts_ros2 $INSTALLER_REF ready"
 
 # ---- host: udev rules and groups ---------------------------------------------------------------
+REBOOT_FOR=()
 if [ "$UDEV" = true ]; then
     for rule in 55-roverrobotics.rules 70-rover-gamepad.rules 99-can-usb.rules; do
         sudo cp "$INSTALLER_DIR/udev/$rule" "/etc/udev/rules.d/$rule"
@@ -218,8 +219,11 @@ if [ "$UDEV" = true ]; then
     sudo udevadm control --reload-rules
     sudo udevadm trigger
     green "udev rules installed (serial ports, controller, CAN adapter as 'rovercan')"
+    REBOOT_FOR+=("udev rules")
     for g in dialout plugdev; do
-        id -nG "$USER" | grep -qw "$g" || { sudo usermod -aG "$g" "$USER" && green "Added $USER to $g"; }
+        if ! id -nG "$USER" | grep -qw "$g"; then
+            sudo usermod -aG "$g" "$USER" && green "Added $USER to $g" && REBOOT_FOR+=("$g group")
+        fi
     done
 fi
 
@@ -228,15 +232,24 @@ if [ "$IS_JETSON" = true ]; then
     if [ "$CAN" = true ] && ! modinfo gs_usb >/dev/null 2>&1; then
         yellow "This Jetson has no gs_usb module, so the USB-CAN adapter will not work."
         if ask_yes_no "Build it now (jetson/setup_jetson_can.sh)?" yes; then
-            "$INSTALLER_DIR/jetson/setup_jetson_can.sh"
+            "$INSTALLER_DIR/jetson/setup_jetson_can.sh" && REBOOT_FOR+=("gs_usb module")
         fi
     fi
     if ! modinfo hid_playstation >/dev/null 2>&1 && ! modinfo hid_sony >/dev/null 2>&1; then
         yellow "This Jetson has no PlayStation controller driver."
         if ask_yes_no "Build it now (jetson/setup_jetson_gamepad.sh --install)?" yes; then
-            "$INSTALLER_DIR/jetson/setup_jetson_gamepad.sh" --install
+            "$INSTALLER_DIR/jetson/setup_jetson_gamepad.sh" --install && REBOOT_FOR+=("controller module")
         fi
     fi
+fi
+
+# ---- host: a native install of the driver would fight the container for the robot --------------
+if systemctl is-enabled --quiet roverrobotics.service 2>/dev/null || systemctl is-active --quiet roverrobotics.service 2>/dev/null; then
+    yellow "This computer also has a native roverrobotics.service (from rover_install_scripts_ros2)."
+    yellow "Two drivers on one robot send conflicting commands. Turn the native one off before driving:"
+    yellow "    sudo systemctl disable --now roverrobotics.service"
+elif [ -f /etc/systemd/system/roverrobotics.service ]; then
+    yellow "Note: a native roverrobotics.service exists but is disabled; keep it that way while the container runs the robot."
 fi
 
 # ---- image ---------------------------------------------------------------------------------------
@@ -286,4 +299,7 @@ echo "  Driver logs:        docker exec rover-ros2 journalctl -u roverrobotics -
 echo "  Shell in the robot: docker exec -it -u rover rover-ros2 bash"
 echo "  Update later:       ./setup.sh --update"
 [ "$AUTOSTART" = true ] || echo "  Start by hand:      ./run_container.sh"
-yellow "Reboot once so the udev rules, group changes and kernel modules all take effect."
+if [ ${#REBOOT_FOR[@]} -gt 0 ]; then
+    changed=$(printf '%s, ' "${REBOOT_FOR[@]}")
+    yellow "Reboot once so these take effect: ${changed%, }."
+fi

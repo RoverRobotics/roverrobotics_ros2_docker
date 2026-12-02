@@ -42,6 +42,7 @@ exec docker run "${RM[@]}" --name "$NAME" \
     -v /dev:/dev \
     -v /dev/null:/dev/console \
     -v /run/udev:/run/udev:ro \
+    -v /etc/localtime:/etc/localtime:ro \
     -v "$SHARE:/home/rover/share" \
     "${ARGS[@]}" \
     "$IMAGE"

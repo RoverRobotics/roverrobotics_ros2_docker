@@ -19,7 +19,7 @@ echo "Building $IMAGE (driver $DISTRO @ ${DRIVER_COMMIT:-unknown}, installer $IN
 docker build -t "$IMAGE" \
     --build-arg ROS_DISTRO="$DISTRO" \
     --build-arg USER_UID="$(id -u)" \
-    --build-arg USER_GID="$(id -g)" \
+    --build-arg USER_GID="$(id -g "$(id -un)")" \
     --build-arg INSTALLER_REF="$INSTALLER_REF" \
     --build-arg ROVER_OPTIONS="$ROVER_OPTIONS" \
     --build-arg DRIVER_COMMIT="${DRIVER_COMMIT:-unknown}" \

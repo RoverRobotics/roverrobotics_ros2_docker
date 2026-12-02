@@ -128,6 +128,7 @@ desktop you are using.
 | No `rovercan` on a Jetson | `gs_usb` is missing: run `./setup.sh` again and accept the module build, then reboot. |
 | Controller connected but the robot does not respond | Run `./setup.sh` with the other `-g` value, and check the pad driver on a Jetson. |
 | Topics not visible from another computer | Same `ROS_DOMAIN_ID` and middleware on both. |
+| `setup.sh` warns about a native `roverrobotics.service` | The host also has a native install. Run only one driver per robot: `sudo systemctl disable --now roverrobotics.service`. |
 
 More in the installer's documentation:
 https://github.com/RoverRobotics/rover_install_scripts_ros2/tree/main/docs
