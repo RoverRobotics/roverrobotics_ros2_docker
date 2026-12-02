@@ -2,7 +2,7 @@
 
 ## [2.0.0] - Unreleased
 
-The image is now built by rover_install_scripts_ros2 `v1.0.0`, so it matches a native install.
+The image is now built by rover_install_scripts_ros2 `v1.0.1`, so it matches a native install.
 
 ### Changed
 - `setup_rover.sh` runs inside the image: driver workspace, `roverrobotics.service`, CAN
