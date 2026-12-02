@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the robot container: systemd inside, host network, and only the device types the robot
-# uses. Not privileged: the container cannot reach the host's terminals, consoles or sessions.
+# uses. Not privileged: the container cannot reach the host's terminals or sessions, and its
+# /dev/console is /dev/null. SYS_ADMIN is for remounting its own cgroup subtree for systemd.
 set -eo pipefail
 
 SETTINGS="$HOME/.config/roverrobotics/docker.env"
@@ -27,14 +28,19 @@ if [ -n "$DISPLAY" ] && [ -d /tmp/.X11-unix ]; then
     if [ -f "$HOME/.Xauthority" ]; then ARGS+=(-v "$HOME/.Xauthority:/home/rover/.Xauthority:ro"); fi
 fi
 
+RM=(--rm)
+if [ "${ROVER_KEEP_CONTAINER:-}" = 1 ]; then RM=(); fi
+
 docker rm -f "$NAME" >/dev/null 2>&1 || true
-exec docker run --rm --name "$NAME" \
+exec docker run "${RM[@]}" --name "$NAME" \
     --cgroupns=private \
+    --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
     --tmpfs /run --tmpfs /run/lock \
     --cap-add NET_ADMIN --cap-add NET_RAW \
     --network=host \
     --ipc=host \
     -v /dev:/dev \
+    -v /dev/null:/dev/console \
     -v /run/udev:/run/udev:ro \
     -v "$SHARE:/home/rover/share" \
     "${ARGS[@]}" \

@@ -99,8 +99,11 @@ The container runs systemd so the robot's services behave as on a native install
 - it cannot write to the host's terminals or console, and cannot change kernel settings;
 - the login manager, consoles, udev, and the network and time services are switched off
   inside the image, so nothing in it acts on the host's sessions, network or clock;
-- it shares the host network, which ROS 2 needs, and has network-admin rights only to bring
-  the CAN interface up.
+- its `/dev/console` is `/dev/null`, so nothing reaches the host console;
+- it has its own cgroup namespace; the `SYS_ADMIN` capability (with AppArmor unconfined) is
+  there so systemd can make that private subtree writable at start;
+- it shares the host network, which ROS 2 needs, and has network-admin rights to bring the
+  CAN interface up.
 
 CI boots the image on every change and checks these points (`tests/boot_test.sh`). The boot
 test starts a full systemd container, so run it in CI or on a dedicated machine, not on a
