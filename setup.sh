@@ -1,444 +1,284 @@
 #!/usr/bin/env bash
-###############################################################################
-# Script Name : Rover Jazzy Docker Host Install Script                        #
-# Description : Host-side setup for Rover Robotics Jazzy Docker setup         #
-#               - udev rules                                                  #
-#               - rover_workspace/src (roverrobotics_ros2, IMU, LiDAR, GPS)   #
-#               - rover_jazzy_docker.service                                  #
-#               - patch Dockerfile roverrobotics.service based on robot type  #
-#               - optionally run rover_jazzy_image.sh                         #
-###############################################################################
+# Rover Robotics ROS 2 in Docker: host setup.
+# The image runs rover_install_scripts_ros2 (setup_rover.sh) at a pinned release; this script
+# prepares the host (udev rules, groups, Jetson kernel modules), builds the image and
+# installs the service that starts the container at boot.
 
-set -euo pipefail
+set -eo pipefail
 
-###############################################################################
-#                              CONFIG                                         #
-###############################################################################
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SETTINGS_DIR="$HOME/.config/roverrobotics"
+SETTINGS="$SETTINGS_DIR/docker.env"
+INSTALLER_REPO=https://github.com/RoverRobotics/rover_install_scripts_ros2.git
+DEFAULT_INSTALLER_REF=v1.0.0
+INSTALLER_DIR="$SCRIPT_DIR/.installer"
+SERVICE=rover-docker.service
+OLD_SERVICE=rover_jazzy_docker.service
 
-ROVER_REPO=https://github.com/RoverRobotics/roverrobotics_ros2.git
-IMU_REPO=https://github.com/flynneva/bno055.git
-RPLIDAR_REPO=https://github.com/Slamtec/rplidar_ros.git
-UBLOX_REPO=https://github.com/KumarRobotics/ublox.git
+red()    { echo -e "\e[31m$*\e[0m"; }
+green()  { echo -e "\e[32m$*\e[0m"; }
+yellow() { echo -e "\e[33m$*\e[0m"; }
+bold()   { echo -e "\e[1m$*\e[0m"; }
 
-WORKSPACE_NAME=rover_workspace
-CURRENT_DIR=${PWD}
-BASEDIR=$CURRENT_DIR
-WORKSPACE_DIR="$HOME/$WORKSPACE_NAME"
-ROVER_ROS2_DIR="$WORKSPACE_DIR/src/roverrobotics_ros2"
+usage() {
+    cat <<EOF
+Usage: ./setup.sh [options]
 
-# Default Dockerfile and image build script paths
-DEFAULT_DOCKERFILE="./Dockerfile"
-DEFAULT_IMAGE_SCRIPT="./rover_jazzy_image.sh"
+With no options, asks for each setting. Settings are saved in $SETTINGS.
 
-# Service user/group = current user running this script (NOT root)
-SERVICE_USER="${USER}"
+Robot:
+  -d, --distro humble|jazzy   ROS 2 in the container (default: jazzy)
+  -r, --robot NAME            pro, zero, mini_2wd, mini, miti, miti_65, max, mega
+  -w, --max-wheel 13|15       MAX wheel size
+  -g, --gamepad ps4|ps5       controller (default: ps5)
+Options passed to setup_rover.sh in the image:
+      --with-imu              BNO055 IMU and its service
+      --with-lidar            RPLidar S2
+      --with-gps              u-blox GPS and its service
+      --with-realsense        Intel RealSense SDK and ROS wrapper
+      --with-rs-service       start the camera at boot (implies --with-realsense)
+      --no-can                skip CAN on a CAN robot
+      --rmw cyclone|fastdds|zenoh
+      --domain-id N           ROS_DOMAIN_ID (default: 42)
+Host:
+      --no-udev               do not install the udev rules on the host
+      --no-autostart          do not start the container at boot
+      --installer-ref REF     rover_install_scripts_ros2 tag or branch (default: $DEFAULT_INSTALLER_REF)
+Actions:
+      --update                rebuild with the saved settings and the latest driver, then restart
+  -y, --yes                   no questions; --robot is required unless --update
+  -h, --help
+EOF
+}
 
-###############################################################################
-#                          HELPER FUNCTIONS                                   #
-###############################################################################
-RED="\e[31m"
-GREEN="\e[32m"
-BOLD="\e[1m"
-ITALICBLUE="\e[3;94m"
-BOLDBLUE="\e[1;94m"
-ENDCOLOR="\e[0m"
-
-print_red()   { echo -e "${RED}${1}${ENDCOLOR}"; }
-print_green() { echo -e "${GREEN}${1}${ENDCOLOR}"; }
-print_bold()  { echo -e "${BOLD}${1}${ENDCOLOR}"; }
-print_italic(){ echo -e "${ITALICBLUE}${1}${ENDCOLOR}"; }
-print_boldblue(){ echo -e "${BOLDBLUE}${1}${ENDCOLOR}"; }
-
-ask_yes_no() {
-    # Usage: ask_yes_no "Question text" default_yes_or_no result_var_name
-    local question="$1"
-    local default="$2"   # "yes" or "no"
-    local __resultvar="$3"
-    local answer
-
+ask_yes_no() {   # ask_yes_no "question" yes|no
+    local def="$2" yn
+    if [ "$ASSUME_YES" = true ]; then [ "$def" = yes ]; return; fi
     while true; do
-        if [ "$default" = "no" ]; then
-            read -p "$question [y/N]: " yn
-            yn=${yn:-n}
-        else
-            read -p "$question [Y/n]: " yn
-            yn=${yn:-y}
-        fi
-        case "$yn" in
-            [Yy]* ) answer="yes"; break ;;
-            [Nn]* ) answer="no";  break ;;
-            * ) echo "Please answer yes or no." ;;
-        esac
+        if [ "$def" = yes ]; then read -r -p "$1 [Y/n]: " yn; yn=${yn:-y}
+        else read -r -p "$1 [y/N]: " yn; yn=${yn:-n}; fi
+        case "$yn" in [Yy]*) return 0 ;; [Nn]*) return 1 ;; esac
     done
+}
 
-    if [ "$answer" = "yes" ]; then
-        eval "$__resultvar=true"
+ask_choice() {   # ask_choice "question" default choice...
+    local q="$1" def="$2" ans; shift 2
+    while true; do
+        read -r -p "$q [$(IFS=/; echo "$*")] (default $def): " ans
+        ans=${ans:-$def}
+        for c in "$@"; do [ "$ans" = "$c" ] && { echo "$ans"; return; }; done
+    done
+}
+
+# ---- arguments ---------------------------------------------------------------------------------
+ASSUME_YES=false
+UPDATE=false
+DISTRO="" ROBOT="" MAX_WHEEL="" GAMEPAD="" RMW="" DOMAIN=""
+IMU="" LIDAR="" GPS="" REALSENSE="" RS_SERVICE="" CAN=""
+UDEV=true AUTOSTART="" INSTALLER_REF=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -d|--distro)      DISTRO="$2"; shift 2 ;;
+        -r|--robot)       ROBOT="$2"; shift 2 ;;
+        -w|--max-wheel)   MAX_WHEEL="$2"; shift 2 ;;
+        -g|--gamepad)     GAMEPAD="$2"; shift 2 ;;
+        --with-imu)       IMU=true; shift ;;
+        --with-lidar)     LIDAR=true; shift ;;
+        --with-gps)       GPS=true; shift ;;
+        --with-realsense) REALSENSE=true; shift ;;
+        --with-rs-service) REALSENSE=true; RS_SERVICE=true; shift ;;
+        --no-can)         CAN=false; shift ;;
+        --rmw)            RMW="$2"; shift 2 ;;
+        --domain-id)      DOMAIN="$2"; shift 2 ;;
+        --no-udev)        UDEV=false; shift ;;
+        --no-autostart)   AUTOSTART=false; shift ;;
+        --installer-ref)  INSTALLER_REF="$2"; shift 2 ;;
+        --update)         UPDATE=true; ASSUME_YES=true; shift ;;
+        -y|--yes)         ASSUME_YES=true; shift ;;
+        -h|--help)        usage; exit 0 ;;
+        *) red "Unknown option: $1"; usage; exit 1 ;;
+    esac
+done
+
+if [ "$UPDATE" = true ]; then
+    [ -f "$SETTINGS" ] || { red "No saved settings in $SETTINGS. Run ./setup.sh first."; exit 1; }
+    # shellcheck source=/dev/null
+    source "$SETTINGS"
+fi
+
+# ---- checks ------------------------------------------------------------------------------------
+command -v docker >/dev/null || { red "Docker is not installed. See README.md, step 1."; exit 1; }
+if ! docker info >/dev/null 2>&1; then
+    red "Cannot talk to Docker as $USER. Add yourself to the docker group and log in again:"
+    red "    sudo usermod -aG docker $USER"
+    exit 1
+fi
+
+IS_JETSON=false
+[ -f /etc/nv_tegra_release ] && IS_JETSON=true
+
+# ---- questions ---------------------------------------------------------------------------------
+if [ "$UPDATE" != true ]; then
+    if [ "$ASSUME_YES" = true ]; then
+        [ -n "$ROBOT" ] || { red "--robot is required with -y"; exit 1; }
+        DISTRO=${DISTRO:-jazzy}; GAMEPAD=${GAMEPAD:-ps5}
     else
-        eval "$__resultvar=false"
-    fi
-}
-
-select_robot_type() {
-    local choice
-    while true; do
-        echo "Select Rover Type:"
-        echo " 1) Mini 2WD"
-        echo " 2) Mini (4WD)"
-        echo " 3) Miti 65"
-        echo " 4) Miti"
-        echo " 5) Zero"
-        echo " 6) Pro"
-        echo " 7) Max"
-        echo " 8) Mega"
-        read -p "Enter choice [1-8]: " choice
-
-        case "$choice" in
-            1) device_type="mini_2wd"; break ;;
-            2) device_type="mini";     break ;;
-            3) device_type="miti_65";  break ;;
-            4) device_type="miti";     break ;;
-            5) device_type="zero";     break ;;
-            6) device_type="pro";      break ;;
-            7) device_type="max";      break ;;
-            8) device_type="mega";     break ;;
-            *) echo "Invalid choice." ;;
-        esac
-    done
-}
-
-###############################################################################
-#                          START OF SCRIPT                                    #
-###############################################################################
-
-clear
-print_bold "============================================================="
-print_bold "          Rover Jazzy Docker Host Install Script            "
-print_bold "============================================================="
-echo ""
-print_italic "This script will help you set up components for"
-print_italic "  - udev rules"
-print_italic "  - roverrobotics_ros2, IMU, LiDAR, GPS, RealSense, PS4 controller"
-print_italic "  - rover_jazzy_image.sh"
-print_italic "  - rover_jazzy_docker.service"
-print_italic "  - Dockerfile roverrobotics.service, can.service launch"
-echo ""
-
-###############################################################################
-#                          ROBOT TYPE & PLATFORM                              #
-###############################################################################
-
-device_type=""
-select_robot_type
-echo ""
-print_green "Selected robot type: ${device_type}"
-echo ""
-
-# Jetson vs non-Jetson and AGX subtype (used for CAN interface and PS4 config)
-is_jetson_device=false
-is_jetson_agx=false
-
-ask_yes_no "Is this system a Jetson device" yes is_jetson_device
-if [ "$is_jetson_device" = true ]; then
-    ask_yes_no "Is this Jetson AGX model?" yes is_jetson_agx
-fi
-
-echo ""
-print_italic "Jetson device : ${is_jetson_device}"
-print_italic "Jetson AGX    : ${is_jetson_agx}"
-echo ""
-
-###############################################################################
-#                WORKSPACE / LIDAR / IMU / REALSENSE / GPS                    #
-###############################################################################
-
-existing_workspace=false
-if [ -d "$WORKSPACE_DIR" ]; then
-    existing_workspace=true
-    print_italic "Detected existing workspace at $WORKSPACE_DIR"
-fi
-
-use_workspace=false
-if [ "$existing_workspace" = true ]; then
-    ask_yes_no "You already have '$WORKSPACE_NAME'. Use it for Rover Robotics Github / IMU / LiDAR / GPS sources?" yes use_workspace
-else
-    ask_yes_no "No '$WORKSPACE_NAME' found. Create it at '$WORKSPACE_DIR' and use it for sources?" yes use_workspace
-fi
-
-install_rover_repo=false
-install_imu=false
-install_lidar=false
-install_realsense=false
-install_gps=false
-
-if [ "$use_workspace" = true ]; then
-    mkdir -p "$WORKSPACE_DIR/src"
-
-    # Ask SEPARATELY for each:
-    ask_yes_no "Do you want to install/update the Rover Robotics Github?" yes install_rover_repo
-    ask_yes_no "Do you want to install/update the packages for RPLIDAR S2 (LiDAR)?" no install_lidar
-    ask_yes_no "Do you want to install/update the packages for BNO055 (IMU)?" no install_imu
-    ask_yes_no "Do you want to install/update the packages for ZED-F9P (GPS)?" no install_gps
-    ask_yes_no "Do you want to install/update the packages for INTEL REALSENSE (CAMERA)?" yes install_realsense
-
-    echo ""
-    print_italic "Cloning selections:"
-    print_italic "  roverrobotics_ros2 (GitHub): $install_rover_repo"
-    print_italic "  RPLIDAR S2 (LiDAR)        : $install_lidar"
-    print_italic "  BNO055 (IMU)              : $install_imu"
-    print_italic "  ZED-F9P (GPS)             : $install_gps"
-    print_italic "  INTEL REALSENSE (CAMERA)  : $install_realsense"
-    echo ""
-
-    # roverrobotics_ros2
-    if [ "$install_rover_repo" = true ]; then
-        print_boldblue "Setting up roverrobotics_ros2 in $WORKSPACE_DIR/src ..."
-        cd "$WORKSPACE_DIR/src"
-        if [ -d "roverrobotics_ros2" ]; then
-            print_italic "Removing existing roverrobotics_ros2 directory before cloning..."
-            rm -rf roverrobotics_ros2
-        fi
-        git clone -b jazzy "$ROVER_REPO"
-        print_green "Done cloning roverrobotics_ros2."
-
-        # PS4 controller config: reference logic
-        # Repo default: ps4_controller_config.yaml (generic)
-        # Jetson needs: ps4_controller_config_jp6.yaml contents
-        if [ "$is_jetson_device" = true ]; then
-            print_italic "Jetson platform detected -> using ps4_controller_config_jp6.yaml for PS4."
-
-            cfg_dir="$WORKSPACE_DIR/src/roverrobotics_ros2/roverrobotics_driver/config"
-            if [ -d "$cfg_dir" ]; then
-                cd "$cfg_dir"
-
-                if [ -f "ps4_controller_config_jp6.yaml" ]; then
-                    # Idempotent: always copy jp6 variant over the default name
-                    cp ps4_controller_config_jp6.yaml ps4_controller_config.yaml
-                    echo "Copied ps4_controller_config_jp6.yaml to ps4_controller_config.yaml (Jetson PS4 config)."
-                else
-                    echo "ps4_controller_config_jp6.yaml not found; leaving existing ps4_controller_config.yaml."
-                fi
-
-                cd "$BASEDIR"
+        bold "Rover Robotics ROS 2 in Docker: host setup"
+        echo
+        [ -n "$DISTRO" ]  || DISTRO=$(ask_choice "ROS 2 in the container" jazzy humble jazzy)
+        [ -n "$ROBOT" ]   || ROBOT=$(ask_choice "Robot" mini pro zero mini_2wd mini miti miti_65 max mega)
+        if [ "$ROBOT" = max ] && [ -z "$MAX_WHEEL" ]; then MAX_WHEEL=$(ask_choice "MAX wheel size (inches)" 13 13 15); fi
+        [ -n "$GAMEPAD" ] || GAMEPAD=$(ask_choice "Controller" ps5 ps4 ps5)
+        [ -n "$IMU" ]     || { ask_yes_no "BNO055 IMU?" no && IMU=true || IMU=false; }
+        [ -n "$LIDAR" ]   || { ask_yes_no "RPLidar S2?" no && LIDAR=true || LIDAR=false; }
+        [ -n "$GPS" ]     || { ask_yes_no "u-blox GPS?" no && GPS=true || GPS=false; }
+        if [ -z "$REALSENSE" ]; then
+            if ask_yes_no "Intel RealSense camera?" no; then
+                REALSENSE=true
+                ask_yes_no "Start the camera at boot?" yes && RS_SERVICE=true
             else
-                print_red "Config directory not found for PS4 controller: $cfg_dir"
+                REALSENSE=false
             fi
-        else
-            print_italic "Non-Jetson platform: using default ps4_controller_config.yaml from repo (no changes)."
         fi
-    fi
-
-    # LiDAR
-    if [ "$install_lidar" = true ]; then
-        print_boldblue "Cloning RPLIDAR S2 (LiDAR) repo into $WORKSPACE_DIR/src ..."
-        cd "$WORKSPACE_DIR/src"
-        if [ -d "rplidar_ros" ]; then
-            print_italic "Removing existing RPLIDAR S2 (LiDAR) directory before cloning..."
-            rm -rf rplidar_ros
+        if [ -z "$DOMAIN" ]; then
+            read -r -p "ROS_DOMAIN_ID (default 42): " DOMAIN
+            DOMAIN=${DOMAIN:-42}
         fi
-        git clone -b ros2 "$RPLIDAR_REPO"
-        print_green "Done cloning RPLIDAR S2 (LiDAR) repo."
+        [ -n "$AUTOSTART" ] || { ask_yes_no "Start the robot at boot?" yes && AUTOSTART=true || AUTOSTART=false; }
     fi
-
-    # IMU
-    if [ "$install_imu" = true ]; then
-        print_boldblue "Cloning BNO055 (IMU) repo into $WORKSPACE_DIR/src ..."
-        cd "$WORKSPACE_DIR/src"
-        if [ -d "bno055" ]; then
-            print_italic "Removing existing BNO055 (IMU) directory before cloning..."
-            rm -rf bno055
-        fi
-        git clone "$IMU_REPO"
-        print_green "Done cloning BNO055 (IMU) repo."
-    fi
-
-    # GPS (ZED-F9P)
-    if [ "$install_gps" = true ]; then
-        print_boldblue "Cloning ZED-F9P (GPS) repo into $WORKSPACE_DIR/src ..."
-        cd "$WORKSPACE_DIR/src"
-        if [ -d "ublox" ]; then
-            print_italic "Removing existing ZED-F9P (GPS) directory before cloning..."
-            rm -rf ublox
-        fi
-        git clone -b ros2 "$UBLOX_REPO"
-        print_green "Done cloning ZED-F9P (GPS) repo."
-    fi
-
-    cd "$BASEDIR"
-else
-    print_italic "Skipping rover_workspace setup / cloning."
 fi
 
-###############################################################################
-#                         UDEV RULES (HOST)                                   #
-###############################################################################
+case "$DISTRO" in humble|jazzy) ;; *) red "--distro must be humble or jazzy"; exit 1 ;; esac
+case "$ROBOT" in pro|zero|mini_2wd|mini|miti|miti_65|max|mega) ;; *) red "Unknown robot '$ROBOT'"; exit 1 ;; esac
+case "$GAMEPAD" in ps4|ps5) ;; *) red "--gamepad must be ps4 or ps5"; exit 1 ;; esac
+DOMAIN=${DOMAIN:-42}
+AUTOSTART=${AUTOSTART:-true}
+INSTALLER_REF=${INSTALLER_REF:-$DEFAULT_INSTALLER_REF}
 
-install_udev=false
-ask_yes_no "Install Rover Robotics udev rules on this host (recommended)?" yes install_udev
+IS_CAN_ROBOT=false
+case "$ROBOT" in mini|miti|miti_65|max|mega) IS_CAN_ROBOT=true ;; esac
+[ "$IS_CAN_ROBOT" = true ] || CAN=false
+CAN=${CAN:-true}
 
-if [ "$install_udev" = true ]; then
-    RULE_SRC="$BASEDIR/udev/55-roverrobotics.rules"
-    RULE_DST="/etc/udev/rules.d/55-roverrobotics.rules"
+ROVER_OPTIONS="--robot $ROBOT --gamepad $GAMEPAD --with-service --domain-id $DOMAIN"
+[ -n "$MAX_WHEEL" ]          && ROVER_OPTIONS+=" --max-wheel $MAX_WHEEL"
+if [ "$CAN" = true ]; then ROVER_OPTIONS+=" --with-can"; else ROVER_OPTIONS+=" --no-can"; fi
+[ "$IMU" = true ]            && ROVER_OPTIONS+=" --with-imu"
+[ "$LIDAR" = true ]          && ROVER_OPTIONS+=" --with-lidar"
+[ "$GPS" = true ]            && ROVER_OPTIONS+=" --with-gps"
+if [ "$RS_SERVICE" = true ]; then ROVER_OPTIONS+=" --with-rs-service"
+elif [ "$REALSENSE" = true ]; then ROVER_OPTIONS+=" --with-realsense"
+else ROVER_OPTIONS+=" --no-realsense"; fi
+[ -n "$RMW" ]                && ROVER_OPTIONS+=" --rmw $RMW"
 
-    if [ ! -f "$RULE_SRC" ]; then
-        print_red "udev rules file not found at: $RULE_SRC"
-        print_red "Make sure you have udev/55-roverrobotics.rules next to this script."
-    else
-        print_boldblue "Copying udev rules to $RULE_DST ..."
-        sudo cp "$RULE_SRC" "$RULE_DST"
-        print_green "Copied udev rules."
+mkdir -p "$SETTINGS_DIR"
+cat > "$SETTINGS" <<EOF
+DISTRO=$DISTRO
+ROBOT=$ROBOT
+MAX_WHEEL=$MAX_WHEEL
+GAMEPAD=$GAMEPAD
+IMU=$IMU
+LIDAR=$LIDAR
+GPS=$GPS
+REALSENSE=$REALSENSE
+RS_SERVICE=$RS_SERVICE
+CAN=$CAN
+RMW=$RMW
+DOMAIN=$DOMAIN
+AUTOSTART=$AUTOSTART
+INSTALLER_REF=$INSTALLER_REF
+ROVER_OPTIONS="$ROVER_OPTIONS"
+EOF
 
-        print_italic "Reloading and triggering udev ..."
-        sudo udevadm control --reload-rules
-        sudo udevadm trigger
-        print_green "udev reload/trigger complete (you may still need a reboot in some cases)."
-    fi
-else
-    print_italic "Skipping udev rules installation."
+echo
+bold "Settings (saved in $SETTINGS)"
+echo "  ROS 2:         $DISTRO"
+echo "  Installer:     rover_install_scripts_ros2 $INSTALLER_REF"
+echo "  setup_rover.sh $ROVER_OPTIONS"
+echo "  Start at boot: $AUTOSTART"
+echo
+if [ "$ASSUME_YES" != true ]; then ask_yes_no "Continue?" yes || { echo "Nothing changed."; exit 0; }; fi
+
+# ---- installer at the pinned release (udev rules, Jetson module scripts) -----------------------
+rm -rf "$INSTALLER_DIR"
+git clone -q --depth 1 -b "$INSTALLER_REF" "$INSTALLER_REPO" "$INSTALLER_DIR"
+green "rover_install_scripts_ros2 $INSTALLER_REF ready"
+
+# ---- host: udev rules and groups ---------------------------------------------------------------
+if [ "$UDEV" = true ]; then
+    for rule in 55-roverrobotics.rules 70-rover-gamepad.rules 99-can-usb.rules; do
+        sudo cp "$INSTALLER_DIR/udev/$rule" "/etc/udev/rules.d/$rule"
+    done
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger
+    green "udev rules installed (serial ports, controller, CAN adapter as 'rovercan')"
+    for g in dialout plugdev; do
+        id -nG "$USER" | grep -qw "$g" || { sudo usermod -aG "$g" "$USER" && green "Added $USER to $g"; }
+    done
 fi
 
-###############################################################################
-#     PATCH DOCKERFILE: roverrobotics.service & can.service & RealSense       #
-###############################################################################
-
-DOCKERFILE_PATH="$DEFAULT_DOCKERFILE"
-dockerfile_patched=false
-
-if [ ! -f "$DOCKERFILE_PATH" ]; then
-    print_red "Dockerfile not found at: $DOCKERFILE_PATH"
-    print_red "Skipping Dockerfile modification."
-else
-    dockerfile_patched=true
-    print_boldblue "Patching Dockerfile at $DOCKERFILE_PATH ..."
-
-    # 1) Replace any *_teleop.launch.py with <device_type>_teleop.launch.py
-    #    (e.g., mini_teleop.launch.py, max_teleop.launch.py, mega_teleop.launch.py, etc.)
-    sed -i "s/[A-Za-z0-9_]*_teleop\.launch\.py/${device_type}_teleop.launch.py/g" "$DOCKERFILE_PATH"
-    print_green "Updated launch file in Dockerfile to: ${device_type}_teleop.launch.py"
-
-    # 2) CAN interface:
-    #    - Jetson AGX -> keep can2
-    #    - All others (non-AGX Jetson and non-Jetson) -> can0
-    if [ "$is_jetson_device" = true ] && [ "$is_jetson_agx" = true ]; then
-        print_italic "Jetson AGX selected -> keeping CAN interface as can2 in Dockerfile."
-    else
-        print_boldblue "Non-AGX platform -> changing CAN interface can2 -> can0 in Dockerfile ..."
-        sed -i 's/can2/can0/g' "$DOCKERFILE_PATH"
-        sed -i 's/CAN2/CAN0/g' "$DOCKERFILE_PATH"
-        print_green "Updated CAN interface to can0 in Dockerfile."
+# ---- host: Jetson kernel modules ---------------------------------------------------------------
+if [ "$IS_JETSON" = true ]; then
+    if [ "$CAN" = true ] && ! modinfo gs_usb >/dev/null 2>&1; then
+        yellow "This Jetson has no gs_usb module, so the USB-CAN adapter will not work."
+        if ask_yes_no "Build it now (jetson/setup_jetson_can.sh)?" yes; then
+            "$INSTALLER_DIR/jetson/setup_jetson_can.sh"
+        fi
     fi
-
-    # 3) RealSense librealsense block: comment/uncomment based on install_realsense
-    if [ "$install_realsense" = true ]; then
-        print_boldblue "Enabling Intel RealSense librealsense install block in Dockerfile ..."
-
-        # Uncomment any line containing libuvc_installation.sh that is commented
-        sed -i 's/^[[:space:]]*#[[:space:]]*\(.*libuvc_installation.sh.*\)$/\1/' "$DOCKERFILE_PATH"
-
-        print_green "Intel RealSense RUN block is enabled."
-    else
-        print_boldblue "Disabling Intel RealSense librealsense install"
-
-        # Comment only lines containing libuvc_installation.sh that are NOT already commented
-        sed -i '/libuvc_installation.sh/ { /^[[:space:]]*#/! s/^[[:space:]]*\(.*\)$/# \1/ }' "$DOCKERFILE_PATH"
-
-        print_green "Intel RealSense RUN block is disabled."
+    if ! modinfo hid_playstation >/dev/null 2>&1 && ! modinfo hid_sony >/dev/null 2>&1; then
+        yellow "This Jetson has no PlayStation controller driver."
+        if ask_yes_no "Build it now (jetson/setup_jetson_gamepad.sh --install)?" yes; then
+            "$INSTALLER_DIR/jetson/setup_jetson_gamepad.sh" --install
+        fi
     fi
-
-    print_italic "Remember: you must rebuild the Docker image for these changes to take effect."
 fi
 
-###############################################################################
-#                  OPTIONAL: BUILD THE DOCKER IMAGE                           #
-###############################################################################
+# ---- image ---------------------------------------------------------------------------------------
+"$SCRIPT_DIR/build_image.sh"
 
-build_image=false
-ask_yes_no "Do you want to build the Jazzy Docker image now (run rover_jazzy_image.sh)?" no build_image
-
-IMAGE_SCRIPT_PATH="$DEFAULT_IMAGE_SCRIPT"
-
-if [ "$build_image" = true ]; then
-    if [ ! -f "$IMAGE_SCRIPT_PATH" ]; then
-        print_red "Image build script not found at: $IMAGE_SCRIPT_PATH"
-        print_red "Cannot build image automatically."
-    else
-        print_boldblue "Making ${IMAGE_SCRIPT_PATH} executable and running it..."
-        chmod +x "$IMAGE_SCRIPT_PATH"
-        "$IMAGE_SCRIPT_PATH"
-        print_green "rover_jazzy_image.sh execution finished."
-    fi
-else
-    print_italic "Skipping image build step. You can run rover_jazzy_image.sh manually later."
+# ---- service -------------------------------------------------------------------------------------
+if [ -f "/etc/systemd/system/$OLD_SERVICE" ]; then
+    sudo systemctl disable --now "$OLD_SERVICE" >/dev/null 2>&1 || true
+    sudo rm -f "/etc/systemd/system/$OLD_SERVICE"
+    green "Removed the old $OLD_SERVICE"
 fi
 
-###############################################################################
-#                   ROVER JAZZY DOCKER SERVICE (HOST)                        #
-###############################################################################
-
-auto_service=false
-service_created=false
-ask_yes_no "Do you want an automatic service to start the Rover Jazzy Docker container at boot(needed if you want to drive the robot)?" yes auto_service
-
-if [ "$auto_service" = true ]; then
-    print_bold "Creating rover_jazzy_docker.service"
-
-    sudo tee /etc/systemd/system/rover_jazzy_docker.service >/dev/null << EOF_SERVICE
+if [ "$AUTOSTART" = true ]; then
+    sudo tee "/etc/systemd/system/$SERVICE" >/dev/null <<EOF
 [Unit]
-Description=Run Rover Robotics Jazzy Container at boot
+Description=Rover Robotics ROS 2 container
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=${SERVICE_USER}
-Group=${SERVICE_USER}
-WorkingDirectory=/home/${SERVICE_USER}
-Environment="ROS_DOMAIN_ID=42"
-Environment="ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET"
-Environment="DISPLAY=localhost:10.0"
-Environment="XAUTHORITY=/home/${SERVICE_USER}/.Xauthority"
-ExecStart=/bin/bash ${BASEDIR}/run_rover_rover_jazzy_con.sh
-ExecStop=/usr/bin/docker stop rover-jazzy-con
+User=$USER
+ExecStart=$SCRIPT_DIR/run_container.sh
+ExecStop=/usr/bin/docker stop rover-ros2
 TimeoutStopSec=30
 Restart=on-failure
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
-EOF_SERVICE
-
-    print_green "Created rover_jazzy_docker.service (User=${SERVICE_USER})."
-
+EOF
     sudo systemctl daemon-reload
-    sudo systemctl enable rover_jazzy_docker.service
-    sudo systemctl restart rover_jazzy_docker.service || print_red "Warning: could not start rover_jazzy_docker.service (Docker or script may not be ready yet)."
-    echo ""
-
-    service_created=true
-else
-    print_italic "Skipping automatic systemd service for Rover Jazzy Docker container."
+    sudo systemctl enable "$SERVICE" >/dev/null
+    sudo systemctl restart "$SERVICE"
+    green "$SERVICE installed and started"
+elif [ -f "/etc/systemd/system/$SERVICE" ]; then
+    sudo systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
+    sudo rm -f "/etc/systemd/system/$SERVICE"
+    sudo systemctl daemon-reload
+    green "Removed $SERVICE (start at boot turned off)"
 fi
 
-###############################################################################
-#                               SUMMARY                                       #
-###############################################################################
-
-echo ""
-print_bold "===================== SUMMARY ====================="
-print_boldblue "Host user                    : ${SERVICE_USER}"
-print_boldblue "Jetson device                : ${is_jetson_device}"
-print_boldblue "Jetson AGX                   : ${is_jetson_agx}"
-print_boldblue "Robot type                   : ${device_type}"
-print_boldblue "Workspace used               : ${use_workspace} (path: $WORKSPACE_DIR)"
-print_boldblue "Rover Robotics Github        : ${install_rover_repo}"
-print_boldblue "RPLIDAR S2 (LiDAR)           : ${install_lidar}"
-print_boldblue "BNO055 (IMU)                 : ${install_imu}"
-print_boldblue "ZED-F9P (GPS)                : ${install_gps}"
-print_boldblue "Intel RealSense (CAMERA)     : ${install_realsense}"
-print_boldblue "udev rules installed         : ${install_udev}"
-print_boldblue "Dockerfile patched           : ${dockerfile_patched}"
-print_boldblue "Image built now              : ${build_image}"
-print_boldblue "rover_jazzy_docker.service   : ${service_created}"
-print_bold "==================================================="
-echo ""
-print_green "Host-side installation steps completed."
+echo
+bold "Done."
+echo "  Driver logs:        docker exec rover-ros2 journalctl -u roverrobotics -f"
+echo "  Shell in the robot: docker exec -it -u rover rover-ros2 bash"
+echo "  Update later:       ./setup.sh --update"
+[ "$AUTOSTART" = true ] || echo "  Start by hand:      ./run_container.sh"
+yellow "Reboot once so the udev rules, group changes and kernel modules all take effect."
