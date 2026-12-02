@@ -57,6 +57,7 @@ check "timers run (can-watchdog)" in_c systemctl is-active --quiet can-watchdog.
 check "systemd-logind is masked" bash -c "[ \"\$(docker exec $NAME systemctl is-enabled systemd-logind.service)\" = masked ]"
 check "getty is masked" bash -c "[ \"\$(docker exec $NAME systemctl is-enabled getty.target)\" = masked ]"
 check "own cgroup namespace" bash -c "[ \"\$(docker exec $NAME readlink /proc/1/ns/cgroup)\" != \"\$(readlink /proc/self/ns/cgroup)\" ]"
+check "time zone follows the host" bash -c "[ \"\$(docker exec $NAME md5sum /etc/localtime | cut -d\" \" -f1)\" = \"\$(md5sum /etc/localtime | cut -d\" \" -f1)\" ]"
 check "/dev/console is /dev/null" bash -c "[ \"\$(docker exec $NAME stat -c %t:%T /dev/console)\" = 1:3 ]"
 check "a device the robot uses can be opened (/dev/null control)" in_c sh -c 'exec 3</dev/null'
 check_not "cannot open a host terminal (/dev/tty1)" in_c sh -c 'exec 3</dev/tty1'
