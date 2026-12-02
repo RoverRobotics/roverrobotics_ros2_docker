@@ -14,7 +14,7 @@ services.
 | **Host** | Ubuntu 22.04 or 24.04: Intel/AMD x86 or NVIDIA Jetson (JetPack 6 or 7) |
 | **ROS 2 in the container** | Humble or Jazzy |
 | **Robots** | Pro, Zero, Mini 2WD, Mini, MITI, MITI 65, MAX (13 or 15 in wheels), Mega |
-| **Installer release** | rover_install_scripts_ros2 `v1.0.0` |
+| **Installer release** | rover_install_scripts_ros2 `v1.0.1` |
 
 ## Quick start
 

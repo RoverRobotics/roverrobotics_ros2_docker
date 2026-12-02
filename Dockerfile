@@ -30,7 +30,7 @@ COPY host/ /tmp/host/
 RUN if [ -f /tmp/host/nv_tegra_release ]; then cp /tmp/host/nv_tegra_release /etc/nv_tegra_release; fi; rm -rf /tmp/host
 
 ARG INSTALLER_REPO=https://github.com/RoverRobotics/rover_install_scripts_ros2.git
-ARG INSTALLER_REF=v1.0.0
+ARG INSTALLER_REF=v1.0.1
 # setup_rover.sh options: robot, controller, sensors, services, middleware, domain
 ARG ROVER_OPTIONS="--robot mini --gamepad ps5 --with-service"
 # commit of the driver branch; a new commit invalidates the cache from here on
