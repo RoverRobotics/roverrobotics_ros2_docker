@@ -83,15 +83,19 @@ desktop session, or over `ssh -X`.
 
 ## Sensors
 
-Each sensor installed in the image starts only when it is switched on with `active: true` under
-its name in `~/.config/roverrobotics/accessories.<distro>.yaml` on the host (`bno055`,
-`ublox_gps_node`, `realsense`, `rplidar`). As on a native install, they start switched off.
-The container reads this file at start, so no rebuild is needed:
+The IMU, GPS and lidar start only when switched on with `active: true` under their name
+(`bno055`, `ublox_gps_node`, `rplidar`) in `~/.config/roverrobotics/accessories.<distro>.yaml` on
+the host. As on a native install, they start switched off. The container reads this file at
+start, so no rebuild is needed:
 
 ```bash
 nano ~/.config/roverrobotics/accessories.jazzy.yaml   # set active: true under the sensor
 sudo systemctl restart rover-docker
 ```
+A RealSense camera installed with `--with-rs-service` starts at boot by itself: leave `realsense`
+at `active: false`, or two nodes compete for the camera. With `--with-realsense` only, set it to
+`active: true` to start the camera with the driver.
+
 `./setup.sh --update` keeps your file. Delete it before an update to get the new defaults.
 
 On a Jetson with a RealSense camera, the SDK is built from source during the image build,
@@ -104,9 +108,9 @@ cd roverrobotics_ros2_docker
 git pull
 ./setup.sh --update
 ```
-This rebuilds the image with your saved settings and the latest commit of the driver branch,
-then restarts the robot. To move to a newer installer release, run
-`./setup.sh --installer-ref <tag>`.
+This rebuilds the image with your saved settings, the latest commit of the driver branch and the
+installer release this repository is tested with, then restarts the robot. To use another
+installer release, add `--installer-ref <tag>`.
 
 ## How the container is isolated
 
