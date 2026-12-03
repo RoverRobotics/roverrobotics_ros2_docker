@@ -1,6 +1,6 @@
 # Changelog
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-03
 
 The image is now built by rover_install_scripts_ros2 `v1.0.1`, so it matches a native install.
 
@@ -31,9 +31,10 @@ The image is now built by rover_install_scripts_ros2 `v1.0.1`, so it matches a n
   names what changed, and says nothing if nothing did.
 - `setup.sh` warns when the host also has a native `roverrobotics.service`, which would drive the
   robot alongside the container.
-
 - The container could not open a RealSense camera: Intel's udev rule was only in the image, and
   device permissions come from the host. `setup.sh` now installs a host rule (`plugdev`, 0660).
+- `./setup.sh --update` kept the installer release saved at the first setup; it now uses the one
+  this repository is tested with.
 
 ### Removed
 - `rover_jazzy_image.sh`, `run_rover_rover_jazzy_con.sh` and the old `udev/` rules (replaced by

@@ -104,8 +104,12 @@ done
 
 if [ "$UPDATE" = true ]; then
     [ -f "$SETTINGS" ] || { red "No saved settings in $SETTINGS. Run ./setup.sh first."; exit 1; }
+    # the saved installer release is not reused: an update takes the one this repository is
+    # tested with, unless --installer-ref names another
+    requested_ref="$INSTALLER_REF"
     # shellcheck source=/dev/null
     source "$SETTINGS"
+    INSTALLER_REF="$requested_ref"
 fi
 
 # ---- checks ------------------------------------------------------------------------------------
@@ -262,8 +266,10 @@ fi
 
 # ---- sensor settings, kept on the host so switching a sensor needs no rebuild -------------------
 ACCESSORIES="$SETTINGS_DIR/accessories.$DISTRO.yaml"
-if [ ! -f "$ACCESSORIES" ]; then
-    docker run --rm --entrypoint cat "roverrobotics:$DISTRO" "$IMAGE_ACCESSORIES" > "$ACCESSORIES"
+if [ ! -s "$ACCESSORIES" ]; then
+    # through a temporary file, so a failed read does not leave an empty one behind
+    docker run --rm --entrypoint cat "roverrobotics:$DISTRO" "$IMAGE_ACCESSORIES" > "$ACCESSORIES.new"
+    mv "$ACCESSORIES.new" "$ACCESSORIES"
     green "Sensor settings in $ACCESSORIES"
 else
     green "Keeping your sensor settings in $ACCESSORIES"
