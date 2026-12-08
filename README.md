@@ -13,8 +13,8 @@ services.
 |---|---|
 | **Host** | Ubuntu 22.04 or 24.04: Intel/AMD x86 or NVIDIA Jetson (JetPack 6 or 7) |
 | **ROS 2 in the container** | Humble or Jazzy |
-| **Robots** | Pro, Zero, Mini 2WD, Mini, MITI, MITI 65, MAX (13 or 15 in wheels), Mega |
-| **Installer release** | rover_install_scripts_ros2 `v1.0.1` |
+| **Robots** | Pro, Zero, Mini, MITI, MAX (13 or 15 in wheels), Mega |
+| **Installer release** | rover_install_scripts_ros2 `v1.0.2` |
 
 ## Quick start
 
@@ -40,7 +40,8 @@ The same setup without questions:
 ```bash
 ./setup.sh -y -d jazzy -r mini -g ps5 --with-imu
 ```
-`./setup.sh --help` lists every option.
+`./setup.sh --help` lists every option. With `-y`, anything not on the command line takes its
+default; without it, the questions offer your last answers.
 
 ## What the setup does
 
@@ -79,7 +80,11 @@ The same setup without questions:
 `~/rover_share` on the host is `/home/rover/share` in the container, for maps, bags and logs.
 
 GUI programs such as RViz open on the host display when the container is started from a
-desktop session, or over `ssh -X`.
+desktop session, or over `ssh -X`. Stop the boot service first:
+```bash
+sudo systemctl stop rover-docker
+./run_container.sh
+```
 
 ## Sensors
 
@@ -109,8 +114,9 @@ git pull
 ./setup.sh --update
 ```
 This rebuilds the image with your saved settings, the latest commit of the driver branch and the
-installer release this repository is tested with, then restarts the robot. To use another
-installer release, add `--installer-ref <tag>`.
+installer release this repository is tested with, then restarts the robot. Options given with
+`--update` change the saved settings. To use another installer release, add
+`--installer-ref <tag>`. An update never builds kernel modules on the host.
 
 ## How the container is isolated
 
@@ -118,7 +124,8 @@ The container runs systemd so the robot's services behave as on a native install
 **not privileged**:
 - it can use only the device types the robot needs: serial ports, input devices, hidraw,
   video, USB and the GPU;
-- it cannot write to the host's terminals or console, and cannot change kernel settings;
+- it has its own terminals and cannot change kernel settings. This protects the host from
+  mistakes, not from a hostile program running as root in the container;
 - the login manager, consoles, udev, and the network and time services are switched off
   inside the image, so nothing in it acts on the host's sessions, network or clock;
 - its `/dev/console` is `/dev/null`, so nothing reaches the host console;
@@ -149,8 +156,9 @@ desktop you are using.
 | Driver restarts every few seconds on a CAN robot | Is the robot powered and the adapter plugged in? On the host: `ip link show rovercan`. In the container: `can-selftest`. |
 | No `rovercan` on a Jetson | `gs_usb` is missing: run `./setup.sh` again and accept the module build, then reboot. |
 | Controller connected but the robot does not respond | Run `./setup.sh` with the other `-g` value, and check the pad driver on a Jetson. |
+| Controller buttons are in the wrong place on a Jetson | `./setup.sh --update --no-jp6` (and `--jp6` to go back). Test the emergency stop with the wheels off the ground before driving. |
 | Topics not visible from another computer | Same `ROS_DOMAIN_ID` and middleware on both. |
-| `setup.sh` warns about a native `roverrobotics.service` | The host also has a native install. Run only one driver per robot: `sudo systemctl disable --now roverrobotics.service`. |
+| `setup.sh` warns about a native install | The host also has a native install. Run only one driver per robot: `setup.sh` leaves the container off and prints the commands to switch over. |
 
 More in the installer's documentation:
 https://github.com/RoverRobotics/rover_install_scripts_ros2/tree/main/docs

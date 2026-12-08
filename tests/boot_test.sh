@@ -70,10 +70,18 @@ check "sensor switches come from the host file" bash -c "[ \"\$(docker exec $NAM
 check "sensor switches are read-only in the container" bash -c "! docker exec $NAME sh -c 'echo >> $ACC'"
 check_not "cannot open a host terminal (/dev/tty1)" in_c sh -c 'exec 3</dev/tty1'
 check_not "cannot open a host serial console (/dev/ttyS0)" in_c sh -c 'exec 3</dev/ttyS0'
+check "own terminals (/dev/pts)" bash -c "[ \"\$(docker exec $NAME stat -c %d /dev/pts)\" != \"\$(stat -c %d /dev/pts)\" ]"
+check "Cyclone DDS, when used, lists a real network port" in_c sh -c '[ ! -f /etc/cyclonedds/rover.xml ] || grep NetworkInterface /etc/cyclonedds/rover.xml | grep -qv "\"lo\""'
 check_not "cannot change a host kernel setting" in_c sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
+
+# 'ros2' commands leave a daemon that ignores the stop signal
+docker exec -u rover "$NAME" bash -c "source /opt/ros/$DISTRO/setup.bash; timeout 30 ros2 topic list" >/dev/null 2>&1
 
 echo "--- driver log (last 15 lines)"
 in_c journalctl -u roverrobotics.service --no-pager -n 15 || true
+docker stop -t 20 "$NAME" >/dev/null 2>&1
+check "the container stops in order (exit code $(docker inspect -f '{{.State.ExitCode}}' "$NAME"))" \
+    bash -c "[ \"\$(docker inspect -f '{{.State.ExitCode}}' $NAME)\" != 137 ]"
 docker rm -f "$NAME" >/dev/null 2>&1
 echo
 if [ "$FAILED" -eq 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
