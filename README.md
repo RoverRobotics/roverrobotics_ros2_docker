@@ -16,6 +16,21 @@ services.
 | **Robots** | Pro, Zero, Mini, MITI, MAX (13 or 15 in wheels), Mega |
 | **Installer release** | rover_install_scripts_ros2 `v1.0.2` |
 
+## Contents
+
+- [Quick start](#quick-start)
+- [What the setup does](#what-the-setup-does)
+- [Everyday use](#everyday-use)
+- [Sensors](#sensors)
+- [Updating](#updating)
+- [Troubleshooting](#troubleshooting)
+- [How the container is isolated](#how-the-container-is-isolated)
+- [Moving from the previous version of this repository](#moving-from-the-previous-version-of-this-repository)
+- [Files](#files)
+- [License](#license)
+
+Sections marked ▸ open when you click them.
+
 ## Quick start
 
 1. **Install Docker Engine** from Docker's apt repository:
@@ -36,16 +51,25 @@ services.
 
 3. **Reboot once**, so the udev rules, group changes and any new kernel modules take effect.
 
-The same setup without questions:
+<details>
+<summary><b>The same setup without questions</b></summary>
+
 ```bash
 ./setup.sh -y -d jazzy -r mini -g ps5 --with-imu
 ```
 `./setup.sh --help` lists every option. With `-y`, anything not on the command line takes its
 default; without it, the questions offer your last answers.
 
+</details>
+
 ## What the setup does
 
-**On the host:**
+It prepares the host, builds the image `roverrobotics:<distro>` and installs
+`rover-docker.service`, which starts the container at boot.
+
+<details>
+<summary><b>On the host</b></summary>
+
 - Installs the udev rules from the installer: stable names for the serial ports
   (`/dev/rover-pro`, `/dev/rover-control`, `/dev/bno055`, `/dev/rplidar`, `/dev/ublox-gps`),
   controller access for the light bar and rumble, and the name `rovercan` for the USB-CAN adapter.
@@ -58,12 +82,19 @@ default; without it, the questions offer your last answers.
 - Saves your choices in `~/.config/roverrobotics/docker.env`, and the sensor switches in
   `~/.config/roverrobotics/accessories.<distro>.yaml` (see [Sensors](#sensors)).
 
-**In the image,** `setup_rover.sh` installs and configures, as on a native install:
+</details>
+
+<details>
+<summary><b>In the image</b></summary>
+
+`setup_rover.sh` installs and configures, as on a native install:
 - the driver workspace, built from the `humble` or `jazzy` branch of roverrobotics_ros2;
 - `roverrobotics.service`, which starts the driver and controller;
 - for CAN robots, `can.service`, `can-watchdog` and `can-selftest`;
 - the selected sensors and their services and watchdogs (BNO055, u-blox GPS, RealSense, RPLidar);
 - the middleware (Cyclone DDS on a Jetson, or as chosen) and `ROS_DOMAIN_ID` (default 42).
+
+</details>
 
 ## Everyday use
 
@@ -79,12 +110,17 @@ default; without it, the questions offer your last answers.
 
 `~/rover_share` on the host is `/home/rover/share` in the container, for maps, bags and logs.
 
-GUI programs such as RViz open on the host display when the container is started from a
+<details>
+<summary><b>GUI programs such as RViz</b></summary>
+
+GUI programs open on the host display when the container is started from a
 desktop session, or over `ssh -X`. Stop the boot service first:
 ```bash
 sudo systemctl stop rover-docker
 ./run_container.sh
 ```
+
+</details>
 
 ## Sensors
 
@@ -97,6 +133,10 @@ start, so no rebuild is needed:
 nano ~/.config/roverrobotics/accessories.jazzy.yaml   # set active: true under the sensor
 sudo systemctl restart rover-docker
 ```
+
+<details>
+<summary><b>RealSense camera, and keeping your sensor settings</b></summary>
+
 A RealSense camera installed with `--with-rs-service` starts at boot by itself: leave `realsense`
 at `active: false`, or two nodes compete for the camera. With `--with-realsense` only, set it to
 `active: true` to start the camera with the driver.
@@ -105,6 +145,8 @@ at `active: false`, or two nodes compete for the camera. With `--with-realsense`
 
 On a Jetson with a RealSense camera, the SDK is built from source during the image build,
 which takes about 30 minutes more.
+
+</details>
 
 ## Updating
 
@@ -118,7 +160,25 @@ installer release this repository is tested with, then restarts the robot. Optio
 `--update` change the saved settings. To use another installer release, add
 `--installer-ref <tag>`. An update never builds kernel modules on the host.
 
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `Cannot talk to Docker` | Log out and in after `usermod -aG docker`. |
+| Driver restarts every few seconds on a CAN robot | Is the robot powered and the adapter plugged in? On the host: `ip link show rovercan`. In the container: `can-selftest`. |
+| No `rovercan` on a Jetson | `gs_usb` is missing: run `./setup.sh` again and accept the module build, then reboot. |
+| Controller connected but the robot does not respond | Run `./setup.sh` with the other `-g` value, and check the pad driver on a Jetson. |
+| Controller buttons are in the wrong place on a Jetson | `./setup.sh --update --no-jp6` (and `--jp6` to go back). Test the emergency stop with the wheels off the ground before driving. |
+| Topics not visible from another computer | Same `ROS_DOMAIN_ID` and middleware on both. |
+| `setup.sh` warns about a native install | The host also has a native install. Run only one driver per robot: `setup.sh` leaves the container off and prints the commands to switch over. |
+
+More in the installer's documentation:
+https://github.com/RoverRobotics/rover_install_scripts_ros2/tree/main/docs
+
 ## How the container is isolated
+
+<details>
+<summary><b>What the container can and cannot do on the host</b></summary>
 
 The container runs systemd so the robot's services behave as on a native install, but it is
 **not privileged**:
@@ -138,7 +198,12 @@ CI boots the image on every change and checks these points (`tests/boot_test.sh`
 test starts a full systemd container, so run it in CI or on a dedicated machine, not on a
 desktop you are using.
 
+</details>
+
 ## Moving from the previous version of this repository
+
+<details>
+<summary><b>What changed since the version with <code>rover_jazzy_docker.service</code></b></summary>
 
 - The container is now `rover-ros2` and the boot service `rover-docker.service`. `setup.sh`
   removes the old `rover_jazzy_docker.service`.
@@ -148,22 +213,12 @@ desktop you are using.
 - `ROS_DOMAIN_ID` is still 42 by default; use `--domain-id` to change it.
 - Humble and Jazzy are both supported, and the PS5 controller is the default.
 
-## Troubleshooting
-
-| Symptom | Check |
-|---|---|
-| `Cannot talk to Docker` | Log out and in after `usermod -aG docker`. |
-| Driver restarts every few seconds on a CAN robot | Is the robot powered and the adapter plugged in? On the host: `ip link show rovercan`. In the container: `can-selftest`. |
-| No `rovercan` on a Jetson | `gs_usb` is missing: run `./setup.sh` again and accept the module build, then reboot. |
-| Controller connected but the robot does not respond | Run `./setup.sh` with the other `-g` value, and check the pad driver on a Jetson. |
-| Controller buttons are in the wrong place on a Jetson | `./setup.sh --update --no-jp6` (and `--jp6` to go back). Test the emergency stop with the wheels off the ground before driving. |
-| Topics not visible from another computer | Same `ROS_DOMAIN_ID` and middleware on both. |
-| `setup.sh` warns about a native install | The host also has a native install. Run only one driver per robot: `setup.sh` leaves the container off and prints the commands to switch over. |
-
-More in the installer's documentation:
-https://github.com/RoverRobotics/rover_install_scripts_ros2/tree/main/docs
+</details>
 
 ## Files
+
+<details>
+<summary><b>What each file in this repository does</b></summary>
 
 | File | Purpose |
 |---|---|
@@ -173,6 +228,8 @@ https://github.com/RoverRobotics/rover_install_scripts_ros2/tree/main/docs
 | `Dockerfile` | Runs `setup_rover.sh` at the pinned installer release |
 | `udev/99-rover-realsense.rules` | Host rule giving the container access to a RealSense camera |
 | `tests/boot_test.sh` | CI: boots the image and checks the services and isolation |
+
+</details>
 
 ## License
 
