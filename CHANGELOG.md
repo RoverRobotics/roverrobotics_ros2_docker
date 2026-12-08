@@ -1,5 +1,43 @@
 # Changelog
 
+## [2.0.1] - 2026-12-08
+
+The image is built by rover_install_scripts_ros2 `v1.0.2`.
+
+### Fixed
+- Declining "Continue?" or a failed build replaced the saved settings, so the robot could fail to
+  start at the next boot. They are now saved only after the image is built.
+- A failed download during the image build could give an image without the driver or a sensor,
+  reported as success. The build now fails.
+- With Cyclone DDS (the default on a Jetson), the image did not know the computer's network ports,
+  so other computers could not see the robot.
+- `--update` ignored most options given with it, and running `./setup.sh` again reset the
+  middleware, CAN and domain without asking.
+- `--update` no longer builds a controller driver on a Jetson, which changed the button map.
+- The container is no longer started next to a native driver that is switched on, also not by
+  `./run_container.sh`.
+- With Cyclone DDS, programs reading raw camera images got few or none of them. `setup.sh` now raises
+  the host's socket buffer limit.
+- With Fast DDS, the robot's ROS programs stopped hearing each other when the last user logged out of
+  the host. `setup.sh` now turns on lingering.
+- With Cyclone DDS, a host with four or more connected network ports could not start any ROS node.
+- Without a terminal or answers to read, `./setup.sh` stopped without a message; it now says to use `-y`
+  with the options.
+- Stopping the container could end in a kill after a `ros2` command had been used in it.
+- `./run_container.sh` refuses to start while the boot service runs the robot, and stops the old
+  container in order instead of killing it.
+- A controller connected after boot could be blocked from the link check that stops the robot.
+- The container removed the host's X11 socket files, and could open the host's terminals.
+- `setup.sh` reports a failed module build or a container that does not start, checks option values
+  before building, keeps sudo alive during the build, works from a path with spaces, refuses to
+  run as root, and asks for a reboot only if the udev rules changed.
+
+### Removed
+- The Mini 2WD and the Miti 65, as in rover_install_scripts_ros2 v1.0.2.
+
+### Added
+- `--no-jp6`: the standard controller map on a Jetson (`--jp6`: the JetPack 6 one). `--with-can`.
+
 ## [2.0.0] - 2026-12-03
 
 The image is now built by rover_install_scripts_ros2 `v1.0.1`, so it matches a native install.
